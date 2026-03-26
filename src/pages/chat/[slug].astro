@@ -1,0 +1,268 @@
+---
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import { countMessages, getRecentMessages, getRoomBySlug, listRooms } from "@/lib/db";
+import { renderMessages, renderPresence, renderRoomList, renderTyping } from "@/lib/chat-ui";
+import { ensureSessionId, parseCookie, sessionCookie } from "@/lib/session";
+import { getPresence, getTyping } from "@/lib/chat-state";
+
+const { slug } = Astro.params;
+const cookieHeader = Astro.request.headers.get("cookie");
+const nickname = parseCookie(cookieHeader, "chat_nickname");
+
+if (!nickname) {
+  return Astro.redirect("/");
+}
+
+const room = slug ? await getRoomBySlug(slug) : null;
+
+if (!room) {
+  return new Response("Room not found", { status: 404 });
+}
+
+const { sessionId, isNew } = ensureSessionId(cookieHeader);
+if (isNew) {
+  Astro.response.headers.append("Set-Cookie", sessionCookie(sessionId));
+}
+
+const rooms = await listRooms();
+const roomList = await Promise.all(
+  rooms.map(async (entry) => ({
+    ...entry,
+    messageCount: await countMessages(entry.id)
+  }))
+);
+const recentMessages = await getRecentMessages(room.id);
+const oldestMessageId = recentMessages[0]?.id ?? null;
+const initialPresence = renderPresence(getPresence(room.slug));
+const initialTyping = renderTyping(getTyping(room.slug, sessionId));
+---
+
+<BaseLayout title={`${room.name} • Realtime Chat`}>
+  <main class="min-h-screen px-3 py-3 md:px-5 md:py-5">
+    <div class="mx-auto grid min-h-[calc(100vh-1.5rem)] max-w-7xl gap-3 lg:grid-cols-[280px_minmax(0,1fr)_280px]">
+      <aside class="glass order-2 rounded-[2rem] p-4 lg:order-1">
+        <div class="mb-5 flex items-center justify-between">
+          <div>
+            <div class="text-xs uppercase tracking-[0.28em] text-cyan-200/70">Rooms</div>
+            <div class="mt-1 text-2xl font-semibold">Workspace</div>
+          </div>
+          <a href="/reset" class="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:border-white/20">
+            Switch name
+          </a>
+        </div>
+
+        <div
+          hx-ext="sse"
+          sse-connect={`/sse/rooms?active=${room.slug}`}
+          sse-swap="rooms"
+          id="room-list"
+          class="space-y-2"
+          set:html={renderRoomList(roomList, room.slug)}
+        ></div>
+
+        <form
+          class="mt-4 space-y-3 rounded-[1.5rem] border border-white/10 bg-white/5 p-4"
+          method="POST"
+          action="/rooms"
+        >
+          <div>
+            <label for="room-name" class="text-sm font-medium text-slate-200">Create a room</label>
+            <input
+              id="room-name"
+              type="text"
+              name="name"
+              maxlength="32"
+              required
+              placeholder="Design Crit"
+              class="mt-2 w-full rounded-2xl border border-white/10 bg-slate-950/50 px-4 py-3 text-sm text-white placeholder:text-slate-500 focus:border-cyan-300/50 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            class="w-full rounded-2xl border border-cyan-300/30 bg-cyan-300/10 px-4 py-3 text-xs font-semibold uppercase tracking-[0.22em] text-cyan-100 transition hover:bg-cyan-300/20"
+          >
+            Create room
+          </button>
+        </form>
+      </aside>
+
+      <div class="contents" hx-ext="sse" sse-connect={`/sse/room/${room.slug}`}>
+      <section class="glass order-1 flex min-h-[72vh] flex-col overflow-hidden rounded-[2rem] lg:order-2">
+        <header class="border-b border-white/10 px-4 py-4 md:px-6">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <div class="text-xs uppercase tracking-[0.28em] text-cyan-200/70">Current room</div>
+              <h1 class="mt-1 text-2xl font-semibold text-white md:text-3xl">{room.name}</h1>
+            </div>
+            <div class="rounded-full border border-white/10 px-3 py-2 text-right text-xs text-slate-300">
+              <div>{nickname}</div>
+              <div class="text-slate-500">live now</div>
+            </div>
+          </div>
+        </header>
+
+        <div class="relative flex-1 overflow-hidden">
+          <div id="messages-scroll" class="scrollbar-thin flex h-full flex-col overflow-y-auto px-4 py-4 md:px-6">
+            <div class="mb-4 flex justify-center">
+              <button
+                id="load-older"
+                type="button"
+                class:list={[
+                  "rounded-full border border-white/10 px-4 py-2 text-xs uppercase tracking-[0.22em] text-slate-300 hover:border-white/20",
+                  !oldestMessageId && "hidden"
+                ]}
+                hx-get={oldestMessageId ? `/rooms/${room.slug}/messages?before=${oldestMessageId}` : undefined}
+                hx-target="#message-feed"
+                hx-swap="afterbegin"
+              >
+                Load older
+              </button>
+            </div>
+
+            <div
+              id="message-feed"
+              sse-swap="message"
+              class="space-y-3"
+              set:html={renderMessages(recentMessages, sessionId)}
+            ></div>
+          </div>
+        </div>
+
+        <footer class="border-t border-white/10 p-4 md:p-5">
+          <div
+            id="typing-indicator"
+            sse-swap="typing"
+            class="mb-2 min-h-6"
+            set:html={initialTyping}
+          ></div>
+
+          <form
+            id="composer-form"
+            method="POST"
+            action={`/rooms/${room.slug}/messages`}
+            hx-post={`/rooms/${room.slug}/messages`}
+            hx-swap="none"
+            class="rounded-[1.75rem] border border-white/10 bg-white/5 p-2"
+          >
+            <div class="flex items-end gap-2">
+              <textarea
+                id="message-input"
+                name="body"
+                rows="1"
+                maxlength="1200"
+                required
+                placeholder={`Message ${room.name}`}
+                class="max-h-40 min-h-[52px] flex-1 resize-none bg-transparent px-4 py-3 text-sm leading-6 text-white placeholder:text-slate-500 focus:outline-none"
+              ></textarea>
+              <button
+                type="submit"
+                class="rounded-2xl bg-cyan-300 px-4 py-3 text-xs font-semibold uppercase tracking-[0.2em] text-slate-950 transition hover:bg-cyan-200"
+              >
+                Send
+              </button>
+            </div>
+          </form>
+        </footer>
+      </section>
+
+      <aside class="glass order-3 rounded-[2rem] p-4">
+        <div class="mb-5">
+          <div class="text-xs uppercase tracking-[0.28em] text-cyan-200/70">Presence</div>
+          <div class="mt-1 text-2xl font-semibold">In {room.name}</div>
+        </div>
+
+        <div
+          id="presence-panel"
+          sse-swap="presence"
+          set:html={initialPresence}
+        ></div>
+      </aside>
+      </div>
+    </div>
+  </main>
+
+  <script is:inline define:vars={{ roomSlug: room.slug }}>
+    const scrollEl = document.getElementById("messages-scroll");
+    const feedEl = document.getElementById("message-feed");
+    const inputEl = document.getElementById("message-input");
+    const composerForm = document.getElementById("composer-form");
+    const loadOlderButton = document.getElementById("load-older");
+
+    let typingTimer;
+    let loadingOlder = false;
+    let previousHeight = 0;
+
+    const scrollToBottom = (force = false) => {
+      if (!scrollEl) return;
+      const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 120;
+      if (force || nearBottom) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      }
+    };
+
+    const sendTyping = () => {
+      fetch(`/rooms/${roomSlug}/typing`, { method: "POST" });
+    };
+
+    inputEl?.addEventListener("input", () => {
+      inputEl.style.height = "0px";
+      inputEl.style.height = `${Math.min(inputEl.scrollHeight, 160)}px`;
+      sendTyping();
+      window.clearTimeout(typingTimer);
+      typingTimer = window.setTimeout(sendTyping, 1400);
+    });
+
+    composerForm?.addEventListener("submit", () => {
+      window.setTimeout(() => {
+        if (inputEl) {
+          inputEl.value = "";
+          inputEl.style.height = "52px";
+          inputEl.focus();
+        }
+      }, 0);
+      scrollToBottom(true);
+    });
+
+    document.body.addEventListener("htmx:sseMessage", (event) => {
+      if (event.target?.id === "message-feed") {
+        scrollToBottom();
+      }
+    });
+
+    document.body.addEventListener("htmx:afterSwap", (event) => {
+      if (event.target?.id === "message-feed" && loadOlderButton) {
+        if (previousHeight && scrollEl) {
+          scrollEl.scrollTop += scrollEl.scrollHeight - previousHeight;
+          previousHeight = 0;
+        }
+        const firstMessage = feedEl?.querySelector(".message-item");
+        const beforeId = firstMessage?.getAttribute("data-message-id");
+        if (beforeId) {
+          loadOlderButton.setAttribute("hx-get", `/rooms/${roomSlug}/messages?before=${beforeId}`);
+          loadOlderButton.classList.remove("hidden");
+        } else {
+          loadOlderButton.classList.add("hidden");
+        }
+      }
+    });
+
+    loadOlderButton?.addEventListener("htmx:beforeRequest", () => {
+      if (scrollEl) {
+        previousHeight = scrollEl.scrollHeight;
+      }
+    });
+
+    scrollEl?.addEventListener("scroll", () => {
+      if (!loadOlderButton || loadingOlder) return;
+      if (scrollEl.scrollTop < 48 && !loadOlderButton.classList.contains("hidden")) {
+        loadingOlder = true;
+        loadOlderButton.click();
+        window.setTimeout(() => {
+          loadingOlder = false;
+        }, 300);
+      }
+    });
+
+    scrollToBottom(true);
+  </script>
+</BaseLayout>

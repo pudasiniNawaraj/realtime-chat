@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --page-bg: #07111f;
+  --page-bg-2: #10233f;
+  --panel: rgba(7, 18, 35, 0.86);
+  --panel-strong: rgba(10, 24, 45, 0.94);
+  --panel-soft: rgba(255, 255, 255, 0.06);
+  --border: rgba(163, 189, 255, 0.18);
+  --text: #edf4ff;
+  --muted: #9db3d1;
+  --accent: #69e2ff;
+  --accent-strong: #25c4f0;
+  --success: #83f7bf;
+  --warning: #ffca73;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at top left, rgba(62, 160, 255, 0.22), transparent 32%),
+    radial-gradient(circle at top right, rgba(0, 246, 184, 0.12), transparent 28%),
+    linear-gradient(160deg, var(--page-bg), var(--page-bg-2));
+  color: var(--text);
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+.glass {
+  background: var(--panel);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.28);
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(132, 160, 208, 0.4) transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 8px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(132, 160, 208, 0.35);
+  border-radius: 999px;
+}
